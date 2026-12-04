@@ -12,8 +12,8 @@ android {
         targetSdk 36
 
         // Cartouche's own numbering (based on Moonlight 12.2).
-        versionName "0.1.22"
-        versionCode = 23
+        versionName "0.1.23"
+        versionCode = 24
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'
@@ -140,6 +140,8 @@ dependencies {
     implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
     // Cartouche's shell: a message channel open to the site's origin only.
     implementation 'androidx.webkit:webkit:1.12.1'
+
+    testImplementation 'junit:junit:4.13.2'
 
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 }
