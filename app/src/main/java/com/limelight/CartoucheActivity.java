@@ -467,7 +467,7 @@ public class CartoucheActivity extends Activity {
                 JSONObject hello = new JSONObject();
                 hello.put("version", BuildConfig.VERSION_NAME);
                 // What this app does beyond the first calls: the page's file inputs (0.1.17).
-                hello.put("features", new JSONArray().put("files"));
+                hello.put("features", new JSONArray().put("files").put("lan-preview"));
                 hello.put("computers", computersJson());
                 return hello;
             case "computers":
@@ -483,6 +483,12 @@ public class CartoucheActivity extends Activity {
                 return JSONObject.NULL;
             case "playWeb":
                 playWeb(args.getString(0), args.optString(1, ""));
+                return JSONObject.NULL;
+            case "lanPreviewOpen":
+                lanPreviewOpen(args.getString(0), args.getString(1));
+                return JSONObject.NULL;
+            case "lanPreviewClose":
+                LanPreviewActivity.closeCurrent();
                 return JSONObject.NULL;
             case "quit":
                 return connection(computer(args.getString(0))).quitApp();
@@ -785,6 +791,36 @@ public class CartoucheActivity extends Activity {
         runOnUiThread(() -> startActivity(intent));
     }
 
+    /**
+     * The game the PC shares on the Wi-Fi, in a screen of its own pinned to the PC's certificate by its SHA-256
+     * fingerprint (docs/ANDROID.md of GamesLibrary). An address that is not https, or a fingerprint that is
+     * not 64 hexadecimal characters, is refused.
+     */
+    private void lanPreviewOpen(String url, String fingerprint) {
+        String pinned = LanPreviewPin.fingerprint(fingerprint);
+        if (LanPreviewPin.address(url) == null) {
+            throw new IllegalArgumentException("Not an https address");
+        }
+        if (pinned == null) {
+            throw new IllegalArgumentException("Not a SHA-256 fingerprint");
+        }
+        LanPreviewActivity.listen((kind, detail) -> {
+            try {
+                JSONObject data = new JSONObject();
+                data.put("kind", kind);
+                if (detail != null) {
+                    data.put("detail", detail);
+                }
+                event("lanPreview", data);
+            } catch (JSONException ignored) {
+            }
+        });
+        Intent intent = new Intent(this, LanPreviewActivity.class);
+        intent.putExtra(LanPreviewActivity.EXTRA_URL, url);
+        intent.putExtra(LanPreviewActivity.EXTRA_FINGERPRINT, pinned);
+        runOnUiThread(() -> startActivity(intent));
+    }
+
     // ---- Answers and events to the page ----
 
     private void answer(int id, Object value) {
@@ -935,6 +971,7 @@ public class CartoucheActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         stopPolling();
+        LanPreviewActivity.listen(null);
         if (managerBinder != null) {
             unbindService(serviceConnection);
         }
