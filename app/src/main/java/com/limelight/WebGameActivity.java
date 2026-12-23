@@ -56,12 +56,22 @@ import java.util.concurrent.Executors;
  *
  * The microphone goes to a game of cartouche.gg alone (/g/<slug>/): that page has asked the player for this very game
  * before it lends it to the game's frame (docs/PLATEFORME.md in Cartouche, « Le micro d'un jeu »). Android asks after
- * it, once. Never the camera, never another site's game.
+ * it, once. Never the camera, never another site's game. A WebView hands every frame's ask over, even one its page
+ * closed the microphone to (its Permissions-Policy, the frame's « allow »; seen with WebView 159, 23/12/2026): so this
+ * window reads on the page itself which frame it was lent to.
  */
 public class WebGameActivity extends Activity {
     static final String EXTRA_URL = "url";
     static final String EXTRA_TITLE = "title";
     private static final int ASK_MICROPHONE = 1;
+    /** Run in the site's page, which the game's frame cannot reach: the origin of the frame it lent the microphone to, or nothing. */
+    private static final String LENT_TO = "(function () { "
+            + "  var frames = document.querySelectorAll('iframe'); "
+            + "  for (var i = 0; i < frames.length; i++) { "
+            + "    if (/(^|;)\\s*microphone\\s*(;|$)/.test(frames[i].getAttribute('allow') || '')) { return new URL(frames[i].src).origin; } "
+            + "  } "
+            + "  return ''; "
+            + "})()";
 
     private WebView web;
     private String site;
@@ -168,12 +178,36 @@ public class WebGameActivity extends Activity {
             request.deny();
             return;
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            request.grant(wanted);
-            return;
-        }
         microphoneAsked = request;
-        requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, ASK_MICROPHONE);
+        Uri asking = request.getOrigin();
+        web.evaluateJavascript(LENT_TO, lent -> {
+            // The page left meanwhile, its ask with it.
+            if (microphoneAsked != request) {
+                return;
+            }
+            if (!onCartoucheGamePage() || !sameOrigin(asking, lent)) {
+                microphoneAsked = null;
+                request.deny();
+                return;
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                microphoneAsked = null;
+                request.grant(wanted);
+                return;
+            }
+            requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, ASK_MICROPHONE);
+        });
+    }
+
+    /** Whether who asks is the frame the page named (evaluateJavascript's answer: a JSON string). */
+    private static boolean sameOrigin(Uri asking, String lent) {
+        if (asking == null || lent == null || lent.length() < 3) {
+            return false;
+        }
+        Uri named = Uri.parse(lent.substring(1, lent.length() - 1));
+        return "https".equals(asking.getScheme()) && "https".equals(named.getScheme())
+                && asking.getHost() != null && asking.getHost().equalsIgnoreCase(named.getHost())
+                && asking.getPort() == named.getPort();
     }
 
     /** The page shown is a game's on Cartouche's site: the one that asks its player first. */
