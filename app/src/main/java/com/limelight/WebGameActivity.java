@@ -1,8 +1,10 @@
 package com.limelight;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,6 +13,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -49,10 +53,15 @@ import java.util.concurrent.Executors;
  * phone's browser, where the player's Google session is, and the one-time code comes back
  * through a loopback server of this screen's (127.0.0.1, a free port, /voltane-auth: the
  * address Voltane's server accepts), handed to the page.
+ *
+ * The microphone goes to a game of cartouche.gg alone (/g/<slug>/): that page has asked the player for this very game
+ * before it lends it to the game's frame (docs/PLATEFORME.md in Cartouche, « Le micro d'un jeu »). Android asks after
+ * it, once. Never the camera, never another site's game.
  */
 public class WebGameActivity extends Activity {
     static final String EXTRA_URL = "url";
     static final String EXTRA_TITLE = "title";
+    private static final int ASK_MICROPHONE = 1;
 
     private WebView web;
     private String site;
@@ -60,6 +69,8 @@ public class WebGameActivity extends Activity {
     private String origin;
     private ServerSocket authServer;
     private String authAddress;
+    /** The page's ask for the microphone, while Android asks the player. */
+    private PermissionRequest microphoneAsked;
     private final ExecutorService work = Executors.newCachedThreadPool();
 
     /** Voltane's shell (src/account/shell.ts in Voltane), over the channel Android opens to the game's origin. */
@@ -116,6 +127,19 @@ public class WebGameActivity extends Activity {
                 return true;
             }
         });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                microphone(request);
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (request == microphoneAsked) {
+                    microphoneAsked = null;
+                }
+            }
+        });
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             Set<String> rules = Collections.singleton(origin);
             WebViewCompat.addWebMessageListener(web, "CartoucheGameShell", rules,
@@ -132,6 +156,46 @@ public class WebGameActivity extends Activity {
             web.restoreState(savedInstanceState);
         } else {
             web.loadUrl(url.toString());
+        }
+    }
+
+    // ---- The microphone ----
+
+    private void microphone(PermissionRequest request) {
+        String[] wanted = request.getResources();
+        boolean soundOnly = wanted.length == 1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(wanted[0]);
+        if (!soundOnly || !onCartoucheGamePage() || microphoneAsked != null) {
+            request.deny();
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(wanted);
+            return;
+        }
+        microphoneAsked = request;
+        requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, ASK_MICROPHONE);
+    }
+
+    /** The page shown is a game's on Cartouche's site: the one that asks its player first. */
+    private boolean onCartoucheGamePage() {
+        Uri page = Uri.parse(web.getUrl() != null ? web.getUrl() : "");
+        String path = page.getPath();
+        return "https".equals(page.getScheme()) && "cartouche.gg".equals(page.getHost()) && page.getPort() == -1
+                && path != null && path.matches("/g/[a-z0-9-]+/?");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        PermissionRequest request = microphoneAsked;
+        if (code != ASK_MICROPHONE || request == null) {
+            return;
+        }
+        microphoneAsked = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && onCartoucheGamePage()) {
+            request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+        } else {
+            request.deny();
         }
     }
 
